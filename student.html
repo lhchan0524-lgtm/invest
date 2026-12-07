@@ -332,6 +332,11 @@ body[data-cur="order"] .wrap > .nudge:not([hidden]){display:flex;}
 .modal-in p{margin:0 0 .5rem;font-size:.92rem;color:var(--t2);line-height:1.55;}
 .modal-in .btn{width:100%;height:3.2rem;border-radius:14px;font-size:1rem;}
 .modal-in .linkbtn{align-self:center;padding:.6rem 1rem;color:var(--t3);font-size:.9rem;}
+.ask-warn{display:block;margin-top:.6rem;padding:.6rem .7rem;border-radius:10px;background:var(--warn-soft);color:var(--warn);font-weight:700;font-size:.86rem;}
+.ask-roles{display:grid;grid-template-columns:1fr 1fr;gap:.4rem;margin-bottom:.7rem;}
+.ask-roles span{background:var(--fill);border-radius:10px;padding:.45rem .6rem;display:flex;flex-direction:column;}
+.ask-roles i{font-style:normal;font-size:.74rem;color:var(--t3);font-weight:600;}
+.ask-roles b{color:var(--t1);font-size:.95rem;}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;}}
 </style>
 </head>
@@ -427,6 +432,14 @@ body[data-cur="order"] .wrap > .nudge:not([hidden]){display:flex;}
     <p id="rmText">사유 없이 내면 이번 라운드 판단 근거는 0점입니다.</p>
     <button class="btn primary" id="rmWrite" type="button">사유 쓰러 가기</button>
     <button class="linkbtn" id="rmForce" type="button">그대로 제출</button>
+  </div>
+</div>
+<div class="modal" id="askModal" role="dialog" aria-modal="true" aria-labelledby="askTitle" hidden>
+  <div class="modal-in">
+    <h3 id="askTitle"></h3>
+    <p id="askText"></p>
+    <button class="btn primary" id="askOk" type="button">확인</button>
+    <button class="linkbtn" id="askCancel" type="button">취소</button>
   </div>
 </div>
 <script src="config.js"></script>
@@ -967,10 +980,45 @@ body[data-cur="order"] .wrap > .nudge:not([hidden]){display:flex;}
   function touch() { save(); renderAll(); }
 
   /* ═══════════════ 배선 ═══════════════ */
-  el('selTeam').onchange = function () {
-    S.teamIdx = parseInt(this.value, 10);
-    S.lines = []; S.reason = ''; el('reason').value = ''; el('copyNote').textContent = '';
+  /* 이 휴대폰의 표식 — 같은 팀을 다른 휴대폰이 덮어쓰려 할 때 알아채는 데만 쓴다 */
+  let DEV = '';
+  try { DEV = localStorage.getItem('mockinvest.student.dev') || ''; } catch (e) {}
+  if (!DEV) { DEV = Math.random().toString(36).slice(2, 10) + Date.now().toString(36); try { localStorage.setItem('mockinvest.student.dev', DEV); } catch (e) {} }
+  const roundKey = () => (LIVE.practice ? 'p' : 'r') + LIVE.round;
+  /* 이번 라운드에 이 팀 이름으로 이미 들어가 있는 주문 (다른 휴대폰이 낸 것일 수도 있다) */
+  function dbOrder(ti) { return ((LIVE.orders || {})['r' + LIVE.round] || {})['t' + ti] || null; }
+  const otherDevice = (ti) => { const o = dbOrder(ti); return !!(o && o.dev && o.dev !== DEV); };
+
+  /* 확인 창 — 맞으면 onOk, 아니면 onCancel */
+  function ask(o) {
+    el('askTitle').textContent = o.title;
+    el('askText').innerHTML = o.html;
+    el('askOk').textContent = o.ok; el('askCancel').textContent = o.cancel;
+    el('askModal').hidden = false;
+    el('askOk').onclick = function () { el('askModal').hidden = true; o.onOk(); };
+    el('askCancel').onclick = function () { el('askModal').hidden = true; if (o.onCancel) o.onCancel(); };
+    el('askOk').focus();
+  }
+
+  function setTeam(i) {
+    S.teamIdx = i;
+    S.lines = []; S.reason = ''; S.roles = null; S.rolesOk = null; S.owOk = null;
+    el('reason').value = ''; el('copyNote').textContent = '';
     touch();
+    document.dispatchEvent(new CustomEvent('teamchosen', { detail: i }));
+  }
+  /* 팀을 잘못 고르면 그 팀의 주문을 덮어쓰게 된다 — 고를 때 한 번 확인한다 */
+  el('selTeam').onchange = function () {
+    const i = parseInt(this.value, 10), sel = this, v = view();
+    if (!(i >= 0)) { setTeam(-1); return; }
+    ask({
+      title: '‘' + (v.teams[i] || '') + '’ 팀이 맞나요?',
+      html: '다른 팀을 고르면 <b>그 팀의 주문을 덮어쓰게</b> 됩니다. 한 번 고르면 이 휴대폰에 저장됩니다.' +
+        (otherDevice(i) ? '<span class="ask-warn">이 팀은 이미 다른 휴대폰에서 이번 라운드 주문을 냈습니다. 우리 팀이 맞는지 다시 확인하세요.</span>' : ''),
+      ok: '맞아요', cancel: '다시 고르기',
+      onOk: function () { setTeam(i); },
+      onCancel: function () { sel.value = String(S.teamIdx); }
+    });
   };
   el('reason').oninput = function () { S.reason = this.value; save(); };
   el('btnTheme').onclick = function () {
@@ -983,11 +1031,12 @@ body[data-cur="order"] .wrap > .nudge:not([hidden]){display:flex;}
   /* 라운드 역할 — 뉴스 분석가 · 위험 관리자 · 기록자 · 주문 담당. 참가 신청 명단의 팀원에서 고른다.
      라운드마다 한 칸씩 돌아가게 미리 채워 두고, 팀이 바꿀 수 있다. 학생마다 다른 생활기록부 근거가 된다. */
   const ROLES = ['뉴스 분석가', '위험 관리자', '기록자', '주문 담당'];
-  let SIGNUPS = {};
+  /* 팀원 이름은 선생님 화면이 활동 중에만 내보낸다(학번 없이 이름만). 신청 명단은 학생 기기에서 읽을 수 없다 */
   function members() {
     const t = teamName(); if (!t) return [];
-    const k = Object.keys(SIGNUPS || {}).find((id) => String((SIGNUPS[id] || {}).team || '').trim() === t.trim());
-    return k ? (SIGNUPS[k].members || []) : [];
+    const list = (LIVE.pub || {}).members;
+    const row = (Array.isArray(list) ? list : []).find((x) => x && String(x.t || '').trim() === t.trim());
+    return row && Array.isArray(row.n) ? row.n.map((n) => ({ name: String(n || '') })) : [];
   }
   function defaultRoles(n) { return ROLES.map((_, i) => (i + LIVE.round) % n); }
   function renderRoles() {
@@ -1003,10 +1052,9 @@ body[data-cur="order"] .wrap > .nudge:not([hidden]){display:flex;}
       ms.map((m, mi) => '<option value="' + mi + '"' + (S.roles[i] === mi ? ' selected' : '') + '>' + esc(m.name) + '</option>').join('') + '</select></div>').join('') +
       (Object.values(used).some((c) => c > 1) ? '<p class="dup">한 사람이 두 역할을 맡았습니다. 네 명이 하나씩 맡는 것이 좋습니다.</p>' : '');
     el('rolesList').querySelectorAll('select').forEach((sel) => {
-      sel.onchange = function () { S.roles[+this.dataset.i] = +this.value; save(); renderRoles(); };
+      sel.onchange = function () { S.roles[+this.dataset.i] = +this.value; S.rolesOk = roundKey(); save(); renderRoles(); };
     });
   }
-  if (MIDB.onSignups) MIDB.onSignups(function (m) { SIGNUPS = m || {}; renderRoles(); });
 
   /* 매매 사유 확인 — 비었거나 너무 짧으면 보내기 전에 한 번 묻는다 (판단 근거 30점이 걸린 칸) */
   const REASON_MIN = 5;
@@ -1032,13 +1080,15 @@ body[data-cur="order"] .wrap > .nudge:not([hidden]){display:flex;}
     t.scrollIntoView({ block: 'center' });
     setTimeout(function () { try { t.focus(); } catch (e) {} }, 250);
   };
-  el('rmForce').onclick = function () { closeReasonModal(); commit(true); };
+  el('rmForce').onclick = function () { closeReasonModal(); commit({ force: true }); };
   el('reasonModal').addEventListener('click', function (e) { if (e.target === this) closeReasonModal(); });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !el('reasonModal').hidden) closeReasonModal(); });
 
-  el('btnCommit').onclick = function () { commit(false); };
-  el('btnCommit2').onclick = function () { commit(false); };
-  function commit(force) {
+  el('btnCommit').onclick = function () { commit({}); };
+  el('btnCommit2').onclick = function () { commit({}); };
+  /* 제출 전 확인 순서: 규칙 → 사유(비었거나 짧으면) → 역할(이번 라운드에 손대지 않았으면 한 번) → 다른 휴대폰 주문 덮어쓰기 */
+  function commit(opt) {
+    const force = !!(opt && opt.force);
     const v = view(), C = compute(), note = el('copyNote'), btn = el('btnCommit');
     if (btn.disabled) return;
     if (C.ready && C.cash < 0) {
@@ -1049,13 +1099,37 @@ body[data-cur="order"] .wrap > .nudge:not([hidden]){display:flex;}
     }
     const rp = reasonProblem();
     if (rp && !force) { openReasonModal(rp); return; }
+    const ms0 = members(), rk = roundKey();
+    if (ms0.length && Array.isArray(S.roles) && S.rolesOk !== rk) {
+      ask({
+        title: '이번 라운드 역할이 맞나요?',
+        html: '<span class="ask-roles">' + ROLES.map((r, i) => '<span><i>' + r + '</i><b>' + esc((ms0[S.roles[i]] || {}).name || '?') + '</b></span>').join('') + '</span>' +
+          '실제로 맡은 사람과 다르면 고쳐 주세요. 각자의 활동 기록이 됩니다.',
+        ok: '맞아요, 제출', cancel: '고치러 가기',
+        onOk: function () { S.rolesOk = rk; save(); commit({ force: true }); },
+        onCancel: function () {
+          if (window.__TABS__) window.__TABS__.go('order', true);
+          el('rolesBox').scrollIntoView({ block: 'center' });
+        }
+      });
+      return;
+    }
+    if (otherDevice(S.teamIdx) && S.owOk !== rk) {
+      ask({
+        title: '다른 휴대폰에서 낸 주문이 있습니다',
+        html: '이 팀 이름으로 <b>다른 휴대폰이 이번 라운드 주문을 이미 냈습니다.</b> 지금 제출하면 그 주문을 덮어씁니다. 팀을 잘못 골랐다면 [안내] 탭에서 팀을 다시 고르세요.',
+        ok: '우리 팀이 맞아요, 덮어쓰기', cancel: '취소',
+        onOk: function () { S.owOk = rk; save(); commit({ force: true }); }
+      });
+      return;
+    }
     const items = S.lines.filter((l) => l.a >= 0 && l.a < v.assets.length && l.q > 0)
       .map((l) => ({ asset: v.assets[l.a].name, side: l.side, qty: l.q }));
     btn.disabled = true; btn.textContent = '보내는 중…';
     el('btnCommit2').disabled = true; el('btnCommit2').textContent = '보내는 중…';
     note.className = 'note'; note.textContent = '';
     const ms = members();
-    MIDB.submitOrder(LIVE.round, S.teamIdx, { items: items, reason: S.reason || '',
+    MIDB.submitOrder(LIVE.round, S.teamIdx, { items: items, reason: S.reason || '', dev: DEV,
       roles: ms.length && Array.isArray(S.roles) ? S.roles.slice() : null })
       .then(function () {
         note.className = 'note ok';
@@ -1084,7 +1158,7 @@ body[data-cur="order"] .wrap > .nudge:not([hidden]){display:flex;}
     LIVE.practice = !!st.practice;
     if (wasPractice !== LIVE.practice) S.forRound = -99;   /* 연습 ↔ 본 활동이 바뀌면 작성판을 비운다 */
     if (S.forRound !== LIVE.round) {         /* 라운드가 바뀌면 작성판을 비운다 */
-      S.lines = []; S.reason = ''; S.forRound = LIVE.round; S.roles = null;
+      S.lines = []; S.reason = ''; S.forRound = LIVE.round; S.roles = null; S.rolesOk = null; S.owOk = null;
       el('reason').value = ''; el('copyNote').textContent = '';
       save();
     }
@@ -1135,6 +1209,7 @@ body[data-cur="order"] .wrap > .nudge:not([hidden]){display:flex;}
   function paint() {
     const k = noteKey(), cur = document.body.dataset.cur;
     if (k && k !== seen.note && cur !== 'news') dot('news', true);
+    if (!k) dot('news', false);                   /* 다음 라운드가 열리면 읽지 않은 표시는 지운다 */
     el('resNudge').hidden = !(k && k !== seen.note);
     if (!el('finalCard').hidden && !seen.fin && cur !== 'team') dot('team', true);
     /* 주문 탭 위쪽 — 이번 라운드 뉴스만 접어서 (해설·안내 문구는 빼고) */
@@ -1148,8 +1223,8 @@ body[data-cur="order"] .wrap > .nudge:not([hidden]){display:flex;}
   el('resNudge').onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go('news'); } };
   new MutationObserver(paint).observe(el('newsBox'), { childList: true, subtree: true });
   new MutationObserver(paint).observe(el('finalCard'), { attributes: true, attributeFilter: ['hidden'] });
-  const hasTeam = () => { const v = el('selTeam').value; return v !== '' && v !== '-1'; };
-  el('selTeam').addEventListener('change', () => { touched = true; go(hasTeam() ? 'order' : 'info'); });
+  const hasTeam = () => window.__STU__.state().teamIdx >= 0;   /* 확인을 마친 팀만 */
+  document.addEventListener('teamchosen', (e) => { touched = true; go(e.detail >= 0 ? 'order' : 'info'); });
   let first = '', touched = false;
   try { first = localStorage.getItem(LS) || ''; } catch (e) {}
   const start = () => go(hasTeam() ? (first || 'order') : 'info', true);

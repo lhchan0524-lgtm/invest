@@ -157,10 +157,10 @@ select:focus,textarea:focus{outline:none;background:var(--surface);border-color:
     <p class="sub">10분이면 됩니다. 각자 자기 휴대폰으로 냅니다.</p>
     <div class="who">
       <div class="field"><label>우리 팀</label><select id="selTeam"><option value="">팀 고르기</option></select></div>
-      <div class="field"><label>내 이름</label><select id="selName"><option value="">이름 고르기</option></select></div>
+      <div class="field"><label>내 이름</label><select id="selName"><option value="">이름 고르기</option></select><input id="inName" type="text" maxlength="10" placeholder="이름" hidden></div>
     </div>
     <div class="field"><label>내 학번 (확인용)</label><input id="inSid" type="text" inputmode="numeric" maxlength="6" placeholder="예: 20315"></div>
-    <p class="privacy">쓴 내용은 선생님이 생활기록부를 쓸 때 <b>참고 자료</b>로만 봅니다(그대로 옮기지 않습니다). 정리가 끝나면 모두 지웁니다.</p>
+    <p class="privacy">쓴 내용은 <b>선생님만 볼 수 있고</b>, 생활기록부를 쓸 때 <b>참고 자료</b>로만 봅니다(그대로 옮기지 않습니다). 정리가 끝나면 모두 지웁니다.</p>
   </section>
 
   <section class="card">
@@ -201,7 +201,10 @@ select:focus,textarea:focus{outline:none;background:var(--surface);border-color:
   let D = { team: '', name: '', sid: '', concepts: [] };
   try { D = Object.assign(D, JSON.parse(localStorage.getItem(LS) || '{}')); } catch (e) {}
   const save = () => { try { localStorage.setItem(LS, JSON.stringify(D)); } catch (e) {} };
-  let SIGN = {};
+  let TEAMS = {};                 /* 선생님 화면이 내보낸 팀 → 팀원 이름 (학번은 오지 않는다) */
+  let KEY = '';                   /* 이 휴대폰의 표식 — 다시 내면 같은 칸을 덮어쓴다 */
+  try { KEY = localStorage.getItem(LS + '.key') || ''; } catch (e) {}
+  if (!KEY) { KEY = Math.random().toString(36).slice(2, 12) + Date.now().toString(36); try { localStorage.setItem(LS + '.key', KEY); } catch (e) {} }
 
   el('qConcepts').innerHTML = CONCEPTS.map((c, i) => '<label data-i="' + i + '"><input type="checkbox" value="' + esc(c) + '">' + esc(c) + '</label>').join('');
   function paint() {
@@ -219,31 +222,35 @@ select:focus,textarea:focus{outline:none;background:var(--surface);border-color:
   F.forEach((k) => el(k).addEventListener('input', function () { D[k] = this.value; save(); paint(); }));
   el('inSid').addEventListener('input', function () { D.sid = this.value.trim(); save(); });
 
-  const teams = () => {
-    const seen = {}; return Object.keys(SIGN).map((id) => SIGN[id]).filter((r) => r && r.team && !seen[r.team] && (seen[r.team] = 1))
-      .sort((a, b) => (a.at || 0) - (b.at || 0));
-  };
+  let PTEAMS = [];                /* 팀원 이름이 내려오지 않은 팀은 이름을 직접 적는다 */
+  const teams = () => (PTEAMS.length ? PTEAMS : Object.keys(TEAMS)).map((t) => ({ team: t, members: (TEAMS[t] || []).map((n) => ({ name: String(n || '') })) }));
   function renderWho() {
     const ts = teams();
-    el('selTeam').innerHTML = '<option value="">팀 고르기</option>' + ts.map((r) => '<option' + (r.team === D.team ? ' selected' : '') + '>' + esc(r.team) + '</option>').join('');
+    el('selTeam').innerHTML = '<option value="">' + (ts.length ? '팀 고르기' : '선생님 화면을 기다리는 중…') + '</option>' +
+      ts.map((r) => '<option' + (r.team === D.team ? ' selected' : '') + '>' + esc(r.team) + '</option>').join('');
     const rec = ts.find((r) => r.team === D.team);
     const ms = rec ? (rec.members || []) : [];
     el('selName').innerHTML = '<option value="">이름 고르기</option>' + ms.map((m) => '<option' + (m.name === D.name ? ' selected' : '') + '>' + esc(m.name) + '</option>').join('');
+    const typed = !!rec && !ms.length;          /* 명단이 없는 팀 — 이름 칸에 직접 */
+    el('selName').hidden = typed; el('inName').hidden = !typed;
+    if (typed && el('inName').value !== (D.name || '')) el('inName').value = D.name || '';
   }
+  el('inName').oninput = function () { D.name = this.value.trim(); save(); };
   el('selTeam').onchange = function () { D.team = this.value; D.name = ''; save(); renderWho(); };
   el('selName').onchange = function () { D.name = this.value; save(); };
 
   el('btnSend').onclick = function () {
     const n = el('note'), btn = this;
     const rec = teams().find((r) => r.team === D.team);
-    const m = rec && (rec.members || []).find((x) => x.name === D.name);
-    if (!m) { n.className = 'note warn'; n.textContent = '팀과 이름을 골라 주세요.'; return; }
-    if (String(m.sid).trim() !== String(D.sid || '').trim()) { n.className = 'note warn'; n.textContent = '학번이 참가 신청 명단과 다릅니다. 확인해 주세요.'; return; }
+    const m = rec && ((rec.members || []).length ? (rec.members || []).find((x) => x.name === D.name) : ((D.name || '').trim() ? { name: D.name.trim() } : null));
+    if (!m) { n.className = 'note warn'; n.textContent = '팀과 이름을 골라(적어) 주세요.'; return; }
+    const sid = String(D.sid || '').replace(/\D/g, '');
+    if (!/^\d{4,6}$/.test(sid)) { n.className = 'note warn'; n.textContent = '학번을 숫자로 적어 주세요 (예: 20315).'; return; }
     if (!(D.qMoment || '').trim() || !(D.qLink || '').trim()) { n.className = 'note warn'; n.textContent = '2번과 5번은 꼭 적어 주세요.'; return; }
     btn.disabled = true; btn.textContent = '보내는 중…';
-    const out = { team: D.team, name: D.name, sid: String(m.sid), concepts: D.concepts.slice() };
+    const out = { team: D.team, name: D.name, sid: sid, concepts: D.concepts.slice() };
     F.forEach((k) => { out[k] = (D[k] || '').trim(); });
-    MIDB.submitReflect(m.sid, out).then(function () {
+    MIDB.submitReflect(KEY, out).then(function () {
       btn.disabled = false; btn.textContent = '고쳐서 다시 내기';
       n.className = 'note ok'; n.textContent = '냈습니다. 고마워요!'; el('doneBox').hidden = false; window.scrollTo({ top: 0, behavior: 'smooth' });
     }).catch(function () {
@@ -255,7 +262,11 @@ select:focus,textarea:focus{outline:none;background:var(--surface);border-color:
   MIDB.onStatus(function (st) {
     el('cLink').textContent = st.state === 'online' ? '연결됨' : st.state === 'local' ? '연습 모드' : st.state === 'offline' ? '끊김' : '연결 중';
   });
-  MIDB.onSignups(function (m) { SIGN = m || {}; renderWho(); });
+  MIDB.onPublic(function (p) {
+    TEAMS = {}; PTEAMS = (p && Array.isArray(p.teams)) ? p.teams.map(String) : [];
+    ((p && Array.isArray(p.members)) ? p.members : []).forEach(function (x) { if (x && x.t) TEAMS[x.t] = Array.isArray(x.n) ? x.n : []; });
+    renderWho();
+  });
   renderWho(); paint();
   window.__RF__ = { D: () => D };
 })();

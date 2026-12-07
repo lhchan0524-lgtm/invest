@@ -168,7 +168,7 @@ header.top{position:sticky;top:0;z-index:30;background:rgba(255,255,255,.92);
       <ul class="rules">
         <li>선착순 <b id="capTxt">8</b>팀입니다. 자리가 차면 <b>대기 순번</b>으로 접수됩니다.</li>
         <li>네 명 모두의 이름과 <b>다섯 자리 학번</b>(예: 20315 = 2학년 3반 15번)이 있어야 신청이 됩니다. 활동 기록을 반별로 담임 선생님께 전하는 데 씁니다.</li>
-        <li>이름·학번은 활동 기록 정리가 끝나면 <b>모두 지웁니다.</b></li>
+        <li>이름·학번은 <b>선생님만 볼 수 있고</b>, 활동 기록 정리가 끝나면 <b>모두 지웁니다.</b> 한 사람은 한 팀만 신청하세요.</li>
         <li>신청한 기기에서 <b>취소</b>할 수 있습니다. 다른 팀이 대신 지울 수는 없습니다.</li>
         <li>경제 지식은 필요 없습니다. 그걸 배우러 오는 자리입니다.</li>
       </ul>
@@ -201,10 +201,15 @@ header.top{position:sticky;top:0;z-index:30;background:rgba(255,255,255,.92);
   let SIGNUPS = {};                 // 전체 신청 (실시간)
   let linkState = 'idle';           // 연결 상태
   let myId = null;                  // 이 기기에서 낸 신청
+  let myRec = null;                 // 그 내용 — 이름·학번은 이 기기에만 남는다 (다른 학생은 읽을 수 없다)
   let draft = { team: '', m: [] };  // 작성 중인 내용
   for (let i = 0; i < N_MEMBERS; i++) draft.m.push({ name: '', sid: '' });
 
-  try { myId = localStorage.getItem(LS) || null; } catch (e) {}
+  try {
+    const raw = localStorage.getItem(LS) || '';
+    if (raw.charAt(0) === '{') { const o = JSON.parse(raw); myId = o.id || null; myRec = o.rec || null; }
+    else myId = raw || null;
+  } catch (e) {}
   el('cRoom').textContent = (window.MIDB && MIDB.roomId) || '—';
   el('capTxt').textContent = CAP;
 
@@ -276,7 +281,7 @@ header.top{position:sticky;top:0;z-index:30;background:rgba(255,255,255,.92);
     el('doneRoster').innerHTML =
       '<div><span class="r">팀 이름</span><span class="n">' +
       esc(mine.team || '(없음)') + '</span></div>' +
-      (mine.members || []).map((m, i) =>
+      (((myRec || {}).members) || []).map((m, i) =>
         '<div><span class="r">' + (i === 0 ? '조장' : '조원 ' + i) + '</span>' +
         '<span class="n">' + esc(m.name) + '</span>' +
         '<span class="s">' + esc(m.sid) + '</span></div>').join('');
@@ -319,22 +324,18 @@ header.top{position:sticky;top:0;z-index:30;background:rgba(255,255,255,.92);
       note.textContent = '같은 학번이 두 번 들어갔습니다. 확인해 주세요.';
       return;
     }
-    const dup = ordered().find((r) => (r.members || []).some((m) => sids.indexOf(String(m.sid)) >= 0));
-    if (dup) {
-      note.className = 'note warn';
-      note.textContent = '이미 다른 팀으로 신청된 학번이 있습니다. 한 사람은 한 팀만 됩니다.';
-      return;
-    }
+    /* 다른 팀의 학번은 학생 기기에서 읽을 수 없다 — 두 팀에 겹친 학번은 선생님 화면이 찾아 알려 준다 */
 
     const btn = this;
     btn.disabled = true; btn.textContent = '보내는 중…';
     note.textContent = '';
-    MIDB.addSignup({
+    const rec = {
       team: draft.team.trim(),
       members: draft.m.map((m) => ({ name: m.name.trim(), sid: m.sid.trim() }))
-    }).then(function (id) {
-      myId = id;
-      try { localStorage.setItem(LS, id); } catch (e) {}
+    };
+    MIDB.addSignup(rec).then(function (id) {
+      myId = id; myRec = rec;
+      try { localStorage.setItem(LS, JSON.stringify({ id: id, rec: rec })); } catch (e) {}
       btn.disabled = false; btn.textContent = '신청하기';
       renderAll();
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -357,7 +358,7 @@ header.top{position:sticky;top:0;z-index:30;background:rgba(255,255,255,.92);
     }
     MIDB.removeSignup(myId);
     try { localStorage.removeItem(LS); } catch (e) {}
-    myId = null;
+    myId = null; myRec = null;
     this.dataset.armed = ''; this.textContent = '신청 취소하기';
     n.textContent = '';
     renderAll();
@@ -368,7 +369,7 @@ header.top{position:sticky;top:0;z-index:30;background:rgba(255,255,255,.92);
     SIGNUPS = o || {};
     /* 선생님이 명단을 비웠다면 이 기기의 표시도 정리한다 */
     if (myId && !SIGNUPS[myId]) {
-      myId = null;
+      myId = null; myRec = null;
       try { localStorage.removeItem(LS); } catch (e) {}
     }
     renderAll();
