@@ -697,7 +697,7 @@ body.board-mode .board{
       <button class="btn primary" id="btnNext">주문 마감 · 결과 공개</button>
       <button class="btn practice-btn" id="btnPractice" hidden>연습 라운드 먼저 하기</button>
       <span class="spacer"></span>
-      <button class="btn" id="btnBoard">공지 화면</button>
+      <button class="btn" id="btnBoard">공지 화면 열기</button>
       <button class="btn" id="btnSettings">설정 · 주문</button>
     </div>
   </header>
@@ -823,7 +823,6 @@ body.board-mode .board{
     <span class="b-spacer"></span>
     <span class="b-timer off" id="bTimer" aria-hidden="true">0:00</span>
     <button class="btn ghost sm" id="bTheme">밝게</button>
-    <button class="btn ghost sm" id="bBack">교사 화면</button>
   </div>
   <div class="b-news" id="bNews">—</div>
   <div class="b-grid" id="bGrid">
@@ -2038,21 +2037,12 @@ body.board-mode .board{
   }
 
   /* ═══════════════════ 공지(board) 화면 · 창 간 연동 ═══════════════════ */
-  const MODE_KEY = 'mockinvest.mode';
-  let MODE = 'teacher';
-  try {
-    if (location.hash === '#board') MODE = 'board';
-    else MODE = sessionStorage.getItem(MODE_KEY) || 'teacher';
-  } catch (e) { MODE = location.hash === '#board' ? 'board' : 'teacher'; }
+  /* 주소로만 정한다 — 주소 끝이 #board면 공지 화면, 아니면 교사 콘솔. 공지 화면에는 콘솔로 가는 단추가 없다 */
+  const MODE = location.hash === '#board' ? 'board' : 'teacher';
+  window.addEventListener('hashchange', () => location.reload());
 
   function applyMode() {
     document.body.classList.toggle('board-mode', MODE === 'board');
-    try { sessionStorage.setItem(MODE_KEY, MODE); } catch (e) {}
-  }
-  function setMode(m) {
-    /* 같은 창에서 공지 화면 → 교사 화면으로 돌아올 때는 저장해 둔 교사 상태를 다시 읽는다 (공지 화면이 받은 일부 시세를 버린다) */
-    if (m === 'teacher' && MODE !== 'teacher') { const syn = S.synced; S = loadState(); S.synced = syn || {}; }
-    MODE = m; applyMode(); render();
   }
 
   /* 공지 화면은 교사 화면이 내보낸 것만 받아 그린다 */
@@ -2450,8 +2440,12 @@ body.board-mode .board{
     applyBoardTheme(light);
     try { localStorage.setItem('mockinvest.board.light', light ? '1' : ''); } catch (e) {}
   };
-  el('btnBoard').onclick = function () { setMode('board'); };
-  el('bBack').onclick = function () { setMode('teacher'); };
+  /* 공지 화면은 늘 새 창으로 — 콘솔은 이 창에 그대로 남는다 */
+  el('btnBoard').onclick = function () {
+    const w = window.open(location.pathname + location.search + '#board', 'investboard');
+    if (w) { try { w.focus(); } catch (e) {} }
+    else alert('새 창이 막혔습니다. 주소창 오른쪽에서 팝업을 허용한 뒤 다시 눌러 주세요.');
+  };
   el('btnT3').onclick = function () { S.timerEnd = Date.now() + 180000; render(); };
   el('btnT6').onclick = function () { S.timerEnd = Date.now() + 360000; render(); };
   el('btnT0').onclick = function () { S.timerEnd = 0; render(); };
@@ -2701,7 +2695,6 @@ body.board-mode .board{
     signOut: () => MIDB.signOut(),
     onAuth: (f) => { if (window.MIDB && MIDB.onAuth) MIDB.onAuth(f); },
     mode: () => MODE,
-    setMode: setMode,
     startTimer: (sec) => { S.timerEnd = Date.now() + sec * 1000; touch(); },
     stopTimer: () => { S.timerEnd = 0; touch(); },
     resetAll: () => {
