@@ -612,7 +612,15 @@ body.board-mode .board{
 /* 공지 화면 — 계산기 사용법 (콘솔에서 한 단계씩 넘긴다) */
 .b-guide{position:fixed;inset:0;z-index:18;background:var(--b-bg);color:var(--b-t1);display:grid;
   grid-template-rows:auto minmax(0,1fr) auto;gap:clamp(.7rem,2.2vh,1.8rem);
-  padding:clamp(1rem,3.2vh,2.8rem) clamp(1.3rem,3.2vw,3.6rem) clamp(.8rem,2.2vh,1.6rem);}
+  padding:clamp(1rem,3.2vh,2.8rem) clamp(3.1rem,4.8vw,5.8rem) clamp(.8rem,2.2vh,1.6rem);cursor:pointer;
+  -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;}
+.b-gnav{position:absolute;top:50%;transform:translateY(-50%);width:clamp(2.2rem,3.3vw,4rem);height:clamp(4rem,16vh,10rem);border:0;padding:0;
+  border-radius:clamp(12px,1.4vw,22px);background:var(--b-card);color:var(--b-t2);font:inherit;font-weight:800;font-size:clamp(1rem,1.5vw,1.8rem);
+  display:grid;place-items:center;cursor:pointer;}
+.b-gnav:hover{background:var(--b-card-2);color:var(--b-t1);} .b-gnav:focus-visible{outline:3px solid var(--b-brand);outline-offset:2px;}
+.b-gnav svg{width:1.5em;height:1.5em;fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round;stroke-linejoin:round;}
+.b-gnav.prev{left:clamp(.35rem,.6vw,.8rem);} .b-gnav.next{right:clamp(.35rem,.6vw,.8rem);}
+.b-gnav[hidden]{display:none;}
 .b-guide[hidden]{display:none;}
 .b-guide-top{display:flex;align-items:center;gap:clamp(.8rem,1.6vw,1.6rem);}
 .b-guide-top .ttl{font-size:clamp(1.15rem,3.2vh,2.5rem);font-weight:800;color:var(--b-brand);letter-spacing:-.03em;}
@@ -910,6 +918,8 @@ body.board-mode .board{
       <div class="b-guide-media" id="bGuideMedia"></div>
     </div>
     <div class="b-guide-foot" id="bGuideFoot"></div>
+    <button class="b-gnav prev" id="bGPrev" aria-label="이전 단계"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <button class="b-gnav next" id="bGNext" aria-label="다음 단계"></button>
   </div>
   <div class="b-dates" id="bDates" hidden>
     <div class="b-dates-top">
@@ -2140,7 +2150,7 @@ body.board-mode .board{
         S.noteOff = st.note === false;
         S.qrKind = st.qrKind === 'reflect' ? 'reflect' : 'order';
         S.practice = !!st.practice;
-        S.guide = st.guide | 0;
+        guideFromConsole(st.guide | 0);
         render();
       }
     });
@@ -2379,10 +2389,36 @@ body.board-mode .board{
     el('btnGNext').onclick = () => setGuide(guideStep() + 1);
     el('btnGEnd').onclick = () => setGuide(0);
   }
+  /* 공지 화면의 왼쪽·오른쪽을 누르면 이전·다음 — 누른 화면은 바로 넘어가고, 같은 브라우저의 콘솔도 따라온다.
+     콘솔이 다른 기기에 있으면 공지 화면만 넘어가고, 콘솔에서 다시 넘기면 콘솔을 따른다 */
+  let gOver = null;                                  /* 공지 화면에서 직접 넘긴 단계 {n, at, sent} */
+  const gCh = (typeof BroadcastChannel !== 'undefined') ? new BroadcastChannel('mockinvest.guide.' + ((window.MIDB && MIDB.roomId) || '')) : null;
+  if (gCh && MODE === 'teacher') gCh.onmessage = (e) => {
+    const n = e.data && e.data.guide;
+    if (typeof n === 'number' && guideStep() > 0) setGuide(n);      /* 콘솔에서 켜 둔 동안에만 */
+  };
+  function guideFromConsole(g) {
+    if (g !== (S.guide | 0) && gOver && !(Date.now() - gOver.at < 1500 && g !== gOver.n && gOver.sent.includes(g))) gOver = null;
+    S.guide = g;
+  }
+  function guideShown() { return MODE !== 'board' ? 0 : Math.max(0, Math.min(guideSteps().length, gOver && (S.guide | 0) ? gOver.n : (S.guide | 0))); }
+  function guideMove(d) {
+    const n = guideShown(), last = guideSteps().length; if (!n) return;
+    const t = n + d; if (t < 1) return;
+    const to = t > last ? 0 : t;                     /* 마지막에서 한 번 더 누르면 닫는다 */
+    gOver = { n: to, at: Date.now(), sent: ((gOver && gOver.sent) || []).slice(-6).concat(to) };
+    if (gCh) { try { gCh.postMessage({ guide: to }); } catch (e) {} }
+    renderBoardGuide(); fitBoard();
+  }
+  if (el('bGuide')) {
+    el('bGuide').onclick = (e) => guideMove(e.clientX < window.innerWidth / 2 ? -1 : 1);
+    el('bGPrev').onclick = (e) => { e.stopPropagation(); guideMove(-1); };
+    el('bGNext').onclick = (e) => { e.stopPropagation(); guideMove(1); };
+  }
   let guideDrawn = '';
   function renderBoardGuide() {
     const box = el('bGuide'); if (!box) return;
-    const G = guideSteps(), n = MODE === 'board' ? Math.max(0, Math.min(G.length, S.guide | 0)) : 0;
+    const G = guideSteps(), n = guideShown();
     box.hidden = !n;
     if (!n) { guideDrawn = ''; return; }
     el('bGuideFoot').textContent = S.practice
@@ -2391,6 +2427,9 @@ body.board-mode .board{
     const g = G[n - 1], sig = n + '|' + JSON.stringify(g.li);
     if (sig === guideDrawn) return;                    /* 다른 팀이 제출할 때마다 그림을 다시 그리지 않는다 */
     guideDrawn = sig;
+    el('bGPrev').hidden = n <= 1;
+    el('bGNext').innerHTML = n < G.length ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>' : '끝';
+    el('bGNext').setAttribute('aria-label', n < G.length ? '다음 단계' : '사용법 끝내기');
     el('bGuideDots').innerHTML = G.map((_, i) => '<i class="' + (i + 1 === n ? 'on' : '') + '">' + (i + 1) + '</i>').join('');
     el('bGuideTxt').innerHTML = '<h2>' + esc(g.t) + '</h2><ul>' + g.li.map((t) => '<li>' + t + '</li>').join('') + '</ul>';
     el('bGuideMedia').classList.toggle('col', !!g.col);
@@ -2899,6 +2938,24 @@ body.board-mode .board{
   tickTimer();
   publish();
   setTimeout(checkRestore, 1500);   /* 다른 컴퓨터에서 하던 활동이 있으면 [이어 하기]를 띄운다 */
+
+  /* 콘솔·공지 화면이 떠 있는 동안 기기 화면이 저절로 꺼지지 않게 — 창을 내렸다 올리면 풀리므로 다시 건다.
+     배터리 절약 모드이거나 오래된 브라우저면 조용히 넘어간다 */
+  (function keepAwake() {
+    if (!('wakeLock' in navigator)) return;
+    let lock = null, busy = false;
+    const ask = () => {
+      if (lock || busy || document.visibilityState !== 'visible') return;
+      busy = true;
+      navigator.wakeLock.request('screen').then((l) => {
+        lock = l; l.addEventListener('release', () => { lock = null; });
+      }).catch(() => {}).then(() => { busy = false; });
+    };
+    document.addEventListener('visibilitychange', ask);
+    document.addEventListener('click', ask, true);
+    setInterval(ask, 20000);
+    ask();
+  })();
 })();
 </script>
 
